@@ -15,8 +15,15 @@ public class ParacaidasUX : MonoBehaviour
     [Header("Manos POV (hijos de la cámara)")]
     public Transform manoIzq;
     public Transform manoDer;
-    public float desplazamientoBajadaMano = 0.25f;
-    public float suavizadoManos = 8f;
+    [Tooltip("Cuánto sube en Y cuando la tirada llega a 1")]
+    public float desplazamientoSubidaMano = 0.25f;
+    public float suavizadoManos = 10f;
+
+    [Header("Giro de manos (tipo mando)")]
+    public float inclinacionLateralGiro = 18f; // Inclinación lateral al girar
+    public float giroHaciaCentro = 10f;         // Ligero giro hacia dentro al subir
+    public bool invertirSubida = false;         // Marcar si al poner 1 bajan en vez de subir
+    public bool invertirGiroLateral = false;    // Marcar si se inclinan al lado contrario
 
     [Header("Paracaídas en el borde y viento")]
     public GameObject paracaidasVisual;
@@ -26,6 +33,8 @@ public class ParacaidasUX : MonoBehaviour
 
     private Vector3 posInicialManoIzq;
     private Vector3 posInicialManoDer;
+    private Quaternion rotInicialManoIzq;
+    private Quaternion rotInicialManoDer;
     private Vector3 escalaInicialParacaidas;
 
     void Start()
@@ -33,8 +42,17 @@ public class ParacaidasUX : MonoBehaviour
         if (controlador == null) controlador = GetComponentInParent<ControlParacaidas>();
         if (camaraPOV == null) camaraPOV = Camera.main;
 
-        if (manoIzq != null) posInicialManoIzq = manoIzq.localPosition;
-        if (manoDer != null) posInicialManoDer = manoDer.localPosition;
+        if (manoIzq != null)
+        {
+            posInicialManoIzq = manoIzq.localPosition;
+            rotInicialManoIzq = manoIzq.localRotation;
+        }
+
+        if (manoDer != null)
+        {
+            posInicialManoDer = manoDer.localPosition;
+            rotInicialManoDer = manoDer.localRotation;
+        }
 
         if (paracaidasVisual != null)
         {
@@ -44,7 +62,7 @@ public class ParacaidasUX : MonoBehaviour
         }
     }
 
-    void Update()
+    void LateUpdate()
     {
         if (controlador == null) return;
 
@@ -65,22 +83,48 @@ public class ParacaidasUX : MonoBehaviour
             ? fovParacaidas
             : Mathf.Lerp(fovNormal, fovRapido, factorVel);
 
-        camaraPOV.fieldOfView = Mathf.Lerp(camaraPOV.fieldOfView, fovObjetivo, Time.deltaTime * suavizadoFOV);
+        float t = 1f - Mathf.Exp(-suavizadoFOV * Time.deltaTime);
+        camaraPOV.fieldOfView = Mathf.Lerp(camaraPOV.fieldOfView, fovObjetivo, t);
     }
 
     void ActualizarManos()
     {
-        if (manoIzq != null)
+        // 0 = posición base (foto) | 1 = arriba
+        float factorIzq = Mathf.Clamp01(controlador.tiradaIzq);
+        float factorDer = Mathf.Clamp01(controlador.tiradaDer);
+
+        if (invertirSubida)
         {
-            Vector3 objIzq = posInicialManoIzq + Vector3.down * ((1f - controlador.tiradaIzq) * desplazamientoBajadaMano);
-            manoIzq.localPosition = Vector3.Lerp(manoIzq.localPosition, objIzq, Time.deltaTime * suavizadoManos);
+            factorIzq = 1f - factorIzq;
+            factorDer = 1f - factorDer;
         }
 
-        if (manoDer != null)
-        {
-            Vector3 objDer = posInicialManoDer + Vector3.down * ((1f - controlador.tiradaDer) * desplazamientoBajadaMano);
-            manoDer.localPosition = Vector3.Lerp(manoDer.localPosition, objDer, Time.deltaTime * suavizadoManos);
-        }
+        float dirLateral = invertirGiroLateral ? -1f : 1f;
+        float giroDiferencial = Mathf.Clamp(factorDer - factorIzq, -1f, 1f) * dirLateral;
+        float t = 1f - Mathf.Exp(-suavizadoManos * Time.deltaTime);
+
+        AplicarMano(manoIzq, posInicialManoIzq, rotInicialManoIzq, factorIzq, giroDiferencial, 1f, t);
+        AplicarMano(manoDer, posInicialManoDer, rotInicialManoDer, factorDer, giroDiferencial, -1f, t);
+    }
+
+    void AplicarMano(
+        Transform pivot,
+        Vector3 posBase,
+        Quaternion rotBase,
+        float factorArriba,
+        float giroDiferencial,
+        float ladoSigno,
+        float t)
+    {
+        if (pivot == null) return;
+
+        Vector3 posObjetivo = posBase + Vector3.up * (factorArriba * desplazamientoSubidaMano);
+        pivot.localPosition = Vector3.Lerp(pivot.localPosition, posObjetivo, t);
+
+        float roll = giroDiferencial * inclinacionLateralGiro;
+        float yaw = ladoSigno * giroHaciaCentro * factorArriba;
+        Quaternion rotObjetivo = rotBase * Quaternion.Euler(0f, yaw, roll);
+        pivot.localRotation = Quaternion.Slerp(pivot.localRotation, rotObjetivo, t);
     }
 
     void ActualizarParacaidasVisual()
@@ -92,10 +136,11 @@ public class ParacaidasUX : MonoBehaviour
             paracaidasVisual.SetActive(true);
 
         Vector3 escalaObj = desplegado ? escalaInicialParacaidas : Vector3.zero;
+        float t = 1f - Mathf.Exp(-velocidadEscalaParacaidas * Time.deltaTime);
         paracaidasVisual.transform.localScale = Vector3.Lerp(
             paracaidasVisual.transform.localScale,
             escalaObj,
-            Time.deltaTime * velocidadEscalaParacaidas
+            t
         );
 
         if (!desplegado && paracaidasVisual.transform.localScale.sqrMagnitude < 0.001f && paracaidasVisual.activeSelf)
